@@ -9,6 +9,8 @@ plugins {
 group = "eu.pascap"
 version = System.getenv("RELEASE_VERSION") ?: "1.0.0"
 
+val appleTargets = listOf("iosArm64", "iosSimulatorArm64", "watchosArm64")
+
 kotlin {
     jvm()
     android {
@@ -23,20 +25,48 @@ kotlin {
         }
 
         compilerOptions {
-            jvmTarget = JvmTarget.JVM_17
+            jvmTarget = JvmTarget.JVM_21
         }
     }
     iosArm64()
     iosSimulatorArm64()
-    linuxX64()
+    watchosArm64()
 
     sourceSets {
+        all {
+            languageSettings.apply {
+                // Required for CPointer etc. since Kotlin 1.9.
+                optIn("kotlinx.cinterop.ExperimentalForeignApi")
+                // Required for Contract API. since Kotlin 1.3.
+                optIn("kotlin.contracts.ExperimentalContracts")
+            }
+        }
+        val commonMain = getByName("commonMain")
         commonMain.dependencies {
             implementation(libs.kotlinx.io.core)
         }
 
+        val commonTest = getByName("commonTest")
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+        }
+
+        val jvmMain = getByName("jvmMain")
+
+        androidMain {
+            dependsOn(jvmMain)
+        }
+
+        val nativeMain = create("nativeMain") {
+            dependsOn(commonMain)
+        }
+        val nativeTest = create("nativeTest") {
+            dependsOn(commonTest)
+        }
+
+        appleTargets.forEach { target ->
+            get("${target}Main").dependsOn(nativeMain)
+            get("${target}Test").dependsOn(nativeTest)
         }
     }
 }

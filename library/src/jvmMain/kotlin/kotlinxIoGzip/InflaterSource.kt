@@ -1,0 +1,114 @@
+package kotlinxIoGzip
+
+import kotlinx.io.Buffer
+import kotlinx.io.IOException
+import kotlinx.io.RawSource
+import kotlinx.io.Source
+import kotlinx.io.buffered
+import java.util.zip.DataFormatException
+
+actual class InflaterSource internal actual constructor(
+    private val source: Source,
+    private val inflater: Inflater,
+) : RawSource {
+
+    /**
+     * When we call Inflater.setInput(), the inflater keeps our byte array until it needs input again.
+     * This tracks how many bytes the inflater is currently holding on to.
+     */
+    private var bufferBytesHeldByInflater = 0
+    private var closed = false
+
+    actual constructor(source: RawSource, inflater: Inflater) : this(source.buffered(), inflater)
+
+    @Throws(IOException::class)
+    actual override fun readAtMostTo(sink: Buffer, byteCount: Long): Long {
+        while (true) {
+            val bytesInflated = readOrInflate(sink, byteCount)
+            if (bytesInflated > 0) return bytesInflated
+            if (inflater.finished() || inflater.needsDictionary()) return -1L
+            if (source.exhausted()) throw kotlinx.io.EOFException("source exhausted prematurely")
+        }
+    }
+
+    /**
+     * Consume deflated bytes from the underlying source, and write any inflated bytes to [sink].
+     * Returns the number of inflated bytes written to [sink]. This may return 0L, though it will
+     * always consume 1 or more bytes from the underlying source if it is not exhausted.
+     *
+     * Use this instead of [read] when it is useful to consume the deflated stream even when doing so
+     * doesn't yield inflated bytes.
+     */
+    @Throws(IOException::class)
+    fun readOrInflate(sink: Buffer, byteCount: Long): Long {
+        require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
+        check(!closed) { "closed" }
+        if (byteCount == 0L) return 0L
+
+        try {
+            // Prepare the destination that we'll write into.
+            val tail = sink.writableSegment(1)
+            val toRead = minOf(byteCount, Segment.SIZE - tail.limit).toInt()
+
+            // Prepare the source that we'll read from.
+            refill()
+
+            // Decompress the inflater's compressed data into the sink.
+            val bytesInflated = inflater.inflate(tail.data, tail.limit, toRead)
+
+            // Release consumed bytes from the source.
+            releaseBytesAfterInflate()
+
+            // Track produced bytes in the destination.
+            if (bytesInflated > 0) {
+                tail.limit += bytesInflated
+                sink.size += bytesInflated
+                return bytesInflated.toLong()
+            }
+
+            // We allocated a tail segment, but didn't end up needing it. Recycle!
+            if (tail.pos == tail.limit) {
+                sink.head = tail.pop()
+                SegmentPool.recycle(tail)
+            }
+
+            return 0L
+        } catch (e: DataFormatException) {
+            throw IOException(e)
+        }
+    }
+
+    /**
+     * Refills the inflater with compressed data if it needs input. (And only if it needs input).
+     * Returns true if the inflater required input but the source was exhausted.
+     */
+    @Throws(IOException::class)
+    fun refill(): Boolean {
+        if (!inflater.needsInput()) return false
+
+        // If there are no further bytes in the source, we cannot refill.
+        if (source.exhausted()) return true
+
+        // Assign buffer bytes to the inflater.
+        val head = source.buffer.head!!
+        bufferBytesHeldByInflater = head.limit - head.pos
+        inflater.setInput(head.data, head.pos, bufferBytesHeldByInflater)
+        return false
+    }
+
+    /** When the inflater has processed compressed data, remove it from the buffer.  */
+    private fun releaseBytesAfterInflate() {
+        if (bufferBytesHeldByInflater == 0) return
+        val toRelease = bufferBytesHeldByInflater - inflater.remaining
+        bufferBytesHeldByInflater -= toRelease
+        source.skip(toRelease.toLong())
+    }
+
+    @Throws(IOException::class)
+    actual override fun close() {
+        if (closed) return
+        inflater.end()
+        closed = true
+        source.close()
+    }
+}
