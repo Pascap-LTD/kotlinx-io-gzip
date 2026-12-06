@@ -126,15 +126,20 @@ class GzipSink(sink: Sink) : RawSink {
         sink.writeIntLe(deflater.getBytesRead().toInt()) // Length of original data.
     }
 
-    /** Updates the CRC with the given bytes. */
-    private fun updateCrc(buffer: Buffer, byteCount: Long) {
-        var head = buffer.head!!
+    private fun updateCrc(
+        buffer: Buffer,
+        byteCount: Long,
+    ) {
+        val copy = ByteArray(8192)
+
+        val peekSource = buffer.peek()
         var remaining = byteCount
-        while (remaining > 0) {
-            val segmentLength = minOf(remaining, head.limit - head.pos).toInt()
-            crc.update(head.data, head.pos, segmentLength)
-            remaining -= segmentLength
-            head = head.next!!
+
+        while (remaining > 0L) {
+            val toRead = minOf(remaining, copy.size.toLong()).toInt()
+            val read = peekSource.readAtMostTo(copy, startIndex = 0, endIndex = toRead)
+            crc.update(copy, 0, read)
+            remaining -= read.toLong()
         }
     }
 }

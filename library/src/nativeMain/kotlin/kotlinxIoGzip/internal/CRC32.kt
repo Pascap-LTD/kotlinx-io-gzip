@@ -16,14 +16,13 @@
 package kotlinxIoGzip.internal
 
 import kotlinx.cinterop.CValuesRef
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.zlib.crc32
 import platform.zlib.uBytefVar
 
-@OptIn(UnsafeNumber::class, ExperimentalForeignApi::class)
+@OptIn(UnsafeNumber::class)
 internal actual class CRC32 {
   private var crc = crc32(0u, null, 0u)
 

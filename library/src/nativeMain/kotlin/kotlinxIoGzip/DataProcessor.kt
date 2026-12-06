@@ -17,7 +17,6 @@ package kotlinxIoGzip
 
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
-import kotlinx.io.InternalIoApi
 import kotlinx.io.Segment
 import kotlinx.io.Sink
 import kotlinx.io.Source

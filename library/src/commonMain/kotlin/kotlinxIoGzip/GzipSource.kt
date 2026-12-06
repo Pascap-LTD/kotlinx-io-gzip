@@ -25,6 +25,7 @@ import kotlinx.io.IOException
 import kotlinx.io.RawSource
 import kotlinx.io.Source
 import kotlinx.io.buffered
+import kotlinx.io.indexOf
 import kotlinx.io.readIntLe
 import kotlinx.io.readShortLe
 import kotlinxIoGzip.internal.CRC32
@@ -125,9 +126,11 @@ class GzipSource(source: Source) : RawSource {
         // |ID1|ID2|CM |FLG|     MTIME     |XFL|OS | (more-->)
         // +---+---+---+---+---+---+---+---+---+---+
         source.require(10)
-        val flags = source.peek().readInt()
+        val tmp = source.peek()
+        tmp.skip(3L)
+        val flags = tmp.readByte().toInt()
         val fhcrc = flags.getBit(FHCRC)
-        if (fhcrc) updateCrc(source.buffer, 0, 10)
+        if (fhcrc) updateCrc(source.peek(), 0, 10)
 
         val id1id2 = source.readShort()
         checkEqual("ID1ID2", 0x1f8b, id1id2.toInt())
@@ -139,10 +142,10 @@ class GzipSource(source: Source) : RawSource {
         // +---+---+=================================+
         if (flags.getBit(FEXTRA)) {
             source.require(2)
-            if (fhcrc) updateCrc(source.buffer, 0, 2)
+            if (fhcrc) updateCrc(source.peek(), 0, 2)
             val xlen = (source.readShortLe().toInt() and 0xffff).toLong()
             source.require(xlen)
-            if (fhcrc) updateCrc(source.buffer, 0, xlen)
+            if (fhcrc) updateCrc(source.peek(), 0, xlen)
             source.skip(xlen)
         }
 
@@ -153,7 +156,7 @@ class GzipSource(source: Source) : RawSource {
         if (flags.getBit(FNAME)) {
             val index = source.indexOf(0)
             if (index == -1L) throw EOFException()
-            if (fhcrc) updateCrc(source.buffer, 0, index + 1)
+            if (fhcrc) updateCrc(source.peek(), 0, index + 1)
             source.skip(index + 1)
         }
 
@@ -164,7 +167,7 @@ class GzipSource(source: Source) : RawSource {
         if (flags.getBit(FCOMMENT)) {
             val index = source.indexOf(0)
             if (index == -1L) throw EOFException()
-            if (fhcrc) updateCrc(source.buffer, 0, index + 1)
+            if (fhcrc) updateCrc(source.peek(), 0, index + 1)
             source.skip(index + 1)
         }
 
@@ -192,24 +195,18 @@ class GzipSource(source: Source) : RawSource {
     override fun close(): Unit = inflaterSource.close()
 
     /** Updates the CRC with the given bytes.  */
-    private fun updateCrc(buffer: Buffer, offset: Long, byteCount: Long) {
-        var offset = offset
-        var byteCount = byteCount
-        // Skip segments that we aren't checksumming.
-        var s = buffer.head!!
-        while (offset >= s.limit - s.pos) {
-            offset -= s.limit - s.pos
-            s = s.next!!
+    private fun updateCrc(source: Source, offset: Long, byteCount: Long) {
+        if (offset > 0L) {
+            source.skip(offset)
         }
 
-        // Checksum one segment at a time.
-        while (byteCount > 0) {
-            val pos = (s.pos + offset).toInt()
-            val toUpdate = minOf(s.limit - pos, byteCount).toInt()
-            crc.update(s.data, pos, toUpdate)
-            byteCount -= toUpdate
-            offset = 0
-            s = s.next!!
+        var byteCount = byteCount
+        val copy = ByteArray(8192)
+        while (byteCount > 0L) {
+            val toRead = minOf(byteCount.toInt(), copy.size)
+            val read = source.readAtMostTo(copy, 0, toRead)
+            crc.update(copy, 0, read)
+            byteCount -= read.toLong()
         }
     }
 
