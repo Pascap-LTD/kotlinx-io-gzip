@@ -18,6 +18,8 @@ actual class InflaterSource internal actual constructor(
      */
     private var bufferBytesHeldByInflater = 0
     private var closed = false
+    private val inputScratch = ByteArray(DEFAULT_BUFFER_SIZE)
+    private val outputScratch = ByteArray(DEFAULT_BUFFER_SIZE)
 
     actual constructor(source: RawSource, inflater: Inflater) : this(source.buffered(), inflater)
 
@@ -45,19 +47,17 @@ actual class InflaterSource internal actual constructor(
         check(!closed) { "closed" }
         if (byteCount == 0L) return 0L
 
-        val copy = ByteArray(DEFAULT_BUFFER_SIZE)
-
         return try {
-            val toRead = minOf(byteCount.toInt(), copy.size)
+            val toRead = minOf(byteCount, outputScratch.size.toLong()).toInt()
 
             refill()
 
-            val bytesInflated = inflater.inflate(copy, 0, toRead)
+            val bytesInflated = inflater.inflate(outputScratch, 0, toRead)
 
             releaseBytesAfterInflate()
 
             if (bytesInflated > 0) {
-                sink.write(copy, startIndex = 0, endIndex = bytesInflated)
+                sink.write(outputScratch, startIndex = 0, endIndex = bytesInflated)
                 bytesInflated.toLong()
             } else {
                 0L
@@ -72,7 +72,7 @@ actual class InflaterSource internal actual constructor(
      * Returns true if the inflater required input but the source was exhausted.
      */
     @Throws(IOException::class)
-    fun refill(inputScratch: ByteArray = ByteArray(DEFAULT_BUFFER_SIZE)): Boolean {
+    fun refill(): Boolean {
         if (!inflater.needsInput()) return false
 
         // If there are no further bytes in the source, we cannot refill.

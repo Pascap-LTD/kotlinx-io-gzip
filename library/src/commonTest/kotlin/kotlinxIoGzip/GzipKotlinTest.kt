@@ -47,7 +47,6 @@ class GzipKotlinTest {
             assertEquals("Hi!", it.readString())
 
         }
-
     }
 
     @Test
@@ -59,7 +58,6 @@ class GzipKotlinTest {
             write(ByteArray(xlen))
             write("f3c8540400dac59e7903000000".hexToByteArray())
         }
-        println("coucou $buffer")
         (buffer as Source).gzip().buffered().use {
             assertEquals("Hi!", it.readString())
         }
