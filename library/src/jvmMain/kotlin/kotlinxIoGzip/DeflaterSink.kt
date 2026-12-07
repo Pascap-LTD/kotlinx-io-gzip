@@ -20,127 +20,112 @@ package kotlinxIoGzip
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.RawSink
-import kotlinx.io.Segment
 import kotlinx.io.Sink
 import kotlinx.io.buffered
 
 actual class DeflaterSink internal actual constructor(
-  private val sink: Sink,
-  private val deflater: Deflater,
+    private val sink: Sink,
+    private val deflater: Deflater,
 ) : RawSink {
 
-  actual constructor(sink: RawSink, deflater: Deflater) : this(sink.buffered(), deflater)
+    actual constructor(sink: RawSink, deflater: Deflater) : this(sink.buffered(), deflater)
 
-  private var closed = false
+    private var closed = false
 
-  @Throws(IOException::class)
-  actual override fun write(source: Buffer, byteCount: Long) {
-    checkOffsetAndCount(source.size, 0, byteCount)
+    @Throws(IOException::class)
+    actual override fun write(source: Buffer, byteCount: Long) {
+        checkOffsetAndCount(source.size, 0, byteCount)
 
-    var remaining = byteCount
-    while (remaining > 0) {
-      // Share bytes from the head segment of 'source' with the deflater.
-      val head = source.head!!
-      val toDeflate = minOf(remaining, head.limit - head.pos).toInt()
-      deflater.setInput(head.data, head.pos, toDeflate)
+        val copy = ByteArray(DEFAULT_BUFFER_SIZE)
+        var remaining = byteCount
+        while (remaining > 0L) {
+            val toRead = minOf(remaining.toInt(), copy.size)
+            val read = source.readAtMostTo(copy, startIndex = 0, endIndex = toRead)
+            check(read > 0) { "Unexpected end of source before deflating $byteCount bytes" }
 
-      // Deflate those bytes into sink.
-      deflate(false)
+            deflater.setInput(copy, 0, read)
 
-      // Mark those bytes as read.
-      source.size -= toDeflate
-      head.pos += toDeflate
-      if (head.pos == head.limit) {
-        source.head = head.pop()
-        SegmentPool.recycle(head)
-      }
+            // Deflate those bytes into sink.
+            deflate(false)
 
-      remaining -= toDeflate
-    }
-
-    // Deflater still holds a reference to the most recent segment's byte array. That can cause
-    // problems in JNI, so clear it now. https://github.com/lysine-dev/okio/issues/1608
-    deflater.setInput(EMPTY_BYTE_ARRAY, 0, 0)
-  }
-
-  private fun deflate(syncFlush: Boolean) {
-    val buffer = sink.buffer
-    while (true) {
-      val s = buffer.writableSegment(1)
-
-      // The 4-parameter overload of deflate() doesn't exist in the RI until
-      // Java 1.7, and is public (although with @hide) on Android since 2.3.
-      // The @hide tag means that this code won't compile against the Android
-      // 2.3 SDK, but it will run fine there.
-      val deflated = try {
-        if (syncFlush) {
-          deflater.deflate(s.data, s.limit, Segment.SIZE - s.limit, Deflater.SYNC_FLUSH)
-        } else {
-          deflater.deflate(s.data, s.limit, Segment.SIZE - s.limit)
+            remaining -= read.toLong()
         }
-      } catch (ise: IllegalStateException) {
-        // Java 25+ documented behavior.
-        throw IOException("Deflater already closed", ise)
-      } catch (npe: NullPointerException) {
-        // Java 24 and earlier undocumented behavior.
-        throw IOException("Deflater already closed", npe)
-      }
 
-      if (deflated > 0) {
-        s.limit += deflated
-        buffer.size += deflated
-        sink.emitCompleteSegments()
-      } else if (deflater.needsInput()) {
-        if (s.pos == s.limit) {
-          // We allocated a tail segment, but didn't end up needing it. Recycle!
-          buffer.head = s.pop()
-          SegmentPool.recycle(s)
+        // Deflater still holds a reference to the most recent segment's byte array. That can cause
+        // problems in JNI, so clear it now. https://github.com/lysine-dev/okio/issues/1608
+        deflater.setInput(ByteArray(0), 0, 0)
+    }
+
+    private fun deflate(
+        syncFlush: Boolean,
+        outputScratch: ByteArray = ByteArray(DEFAULT_BUFFER_SIZE),
+    ) {
+        while (true) {
+            // The 4-parameter overload of deflate() was added in Java 1.7 and is
+            // available on Android since API 9 (Android 2.3).
+            val deflated = try {
+                if (syncFlush) {
+                    deflater.deflate(outputScratch, 0, outputScratch.size, Deflater.SYNC_FLUSH)
+                } else {
+                    deflater.deflate(outputScratch, 0, outputScratch.size)
+                }
+            } catch (ise: IllegalStateException) {
+                // Java 25+ documented behavior.
+                throw IOException("Deflater already closed", ise)
+            } catch (npe: NullPointerException) {
+                // Java 24 and earlier undocumented behavior.
+                throw IOException("Deflater already closed", npe)
+            }
+
+            if (deflated > 0) {
+                sink.write(outputScratch, startIndex = 0, endIndex = deflated)
+                sink.flush()
+            } else if (deflater.needsInput()) {
+                return
+            }
         }
-        return
-      }
-    }
-  }
-
-  @Throws(IOException::class)
-  actual override fun flush() {
-    deflate(true)
-    sink.flush()
-  }
-
-  internal actual fun finishDeflate() {
-    deflater.finish()
-    deflate(false)
-  }
-
-  @Throws(IOException::class)
-  actual override fun close() {
-    if (closed) return
-
-    // Emit deflated data to the underlying sink. If this fails, we still need
-    // to close the deflater and the sink; otherwise we risk leaking resources.
-    var thrown: Throwable? = null
-    try {
-      finishDeflate()
-    } catch (e: Throwable) {
-      thrown = e
     }
 
-    try {
-      deflater.end()
-    } catch (e: Throwable) {
-      if (thrown == null) thrown = e
+    @Throws(IOException::class)
+    actual override fun flush() {
+        deflate(true)
+        sink.flush()
     }
 
-    try {
-      sink.close()
-    } catch (e: Throwable) {
-      if (thrown == null) thrown = e
+    internal actual fun finishDeflate() {
+        deflater.finish()
+        deflate(false)
     }
 
-    closed = true
+    @Throws(IOException::class)
+    actual override fun close() {
+        if (closed) return
 
-    if (thrown != null) throw thrown
-  }
+        // Emit deflated data to the underlying sink. If this fails, we still need
+        // to close the deflater and the sink; otherwise we risk leaking resources.
+        var thrown: Throwable? = null
+        try {
+            finishDeflate()
+        } catch (e: Throwable) {
+            thrown = e
+        }
 
-  override fun toString() = "DeflaterSink($sink)"
+        try {
+            deflater.end()
+        } catch (e: Throwable) {
+            if (thrown == null) thrown = e
+        }
+
+        try {
+            sink.close()
+        } catch (e: Throwable) {
+            if (thrown == null) thrown = e
+        }
+
+        closed = true
+
+        if (thrown != null) throw thrown
+    }
+
+    override fun toString() = "DeflaterSink($sink)"
 }

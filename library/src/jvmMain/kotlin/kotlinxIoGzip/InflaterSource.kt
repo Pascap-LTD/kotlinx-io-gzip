@@ -1,11 +1,11 @@
 package kotlinxIoGzip
 
+import java.util.zip.DataFormatException
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
 import kotlinx.io.RawSource
 import kotlinx.io.Source
 import kotlinx.io.buffered
-import java.util.zip.DataFormatException
 
 actual class InflaterSource internal actual constructor(
     private val source: Source,
@@ -45,34 +45,23 @@ actual class InflaterSource internal actual constructor(
         check(!closed) { "closed" }
         if (byteCount == 0L) return 0L
 
-        try {
-            // Prepare the destination that we'll write into.
-            val tail = sink.writableSegment(1)
-            val toRead = minOf(byteCount, Segment.SIZE - tail.limit).toInt()
+        val copy = ByteArray(DEFAULT_BUFFER_SIZE)
 
-            // Prepare the source that we'll read from.
+        return try {
+            val toRead = minOf(byteCount.toInt(), copy.size)
+
             refill()
 
-            // Decompress the inflater's compressed data into the sink.
-            val bytesInflated = inflater.inflate(tail.data, tail.limit, toRead)
+            val bytesInflated = inflater.inflate(copy, 0, toRead)
 
-            // Release consumed bytes from the source.
             releaseBytesAfterInflate()
 
-            // Track produced bytes in the destination.
             if (bytesInflated > 0) {
-                tail.limit += bytesInflated
-                sink.size += bytesInflated
-                return bytesInflated.toLong()
+                sink.write(copy, startIndex = 0, endIndex = bytesInflated)
+                bytesInflated.toLong()
+            } else {
+                0L
             }
-
-            // We allocated a tail segment, but didn't end up needing it. Recycle!
-            if (tail.pos == tail.limit) {
-                sink.head = tail.pop()
-                SegmentPool.recycle(tail)
-            }
-
-            return 0L
         } catch (e: DataFormatException) {
             throw IOException(e)
         }
@@ -83,16 +72,20 @@ actual class InflaterSource internal actual constructor(
      * Returns true if the inflater required input but the source was exhausted.
      */
     @Throws(IOException::class)
-    fun refill(): Boolean {
+    fun refill(inputScratch: ByteArray = ByteArray(DEFAULT_BUFFER_SIZE)): Boolean {
         if (!inflater.needsInput()) return false
 
         // If there are no further bytes in the source, we cannot refill.
         if (source.exhausted()) return true
 
-        // Assign buffer bytes to the inflater.
-        val head = source.buffer.head!!
-        bufferBytesHeldByInflater = head.limit - head.pos
-        inflater.setInput(head.data, head.pos, bufferBytesHeldByInflater)
+        // Copy buffered bytes from source into the scratch array for the inflater.
+        // Do not advance `source` yet until `releaseBytesAfterInflate()` confirms consumption.
+        val peekSource = source.peek()
+        val bytesRead = peekSource.readAtMostTo(inputScratch, startIndex = 0, endIndex = inputScratch.size)
+        if (bytesRead <= 0) return true
+
+        bufferBytesHeldByInflater = bytesRead
+        inflater.setInput(inputScratch, 0, bytesRead)
         return false
     }
 

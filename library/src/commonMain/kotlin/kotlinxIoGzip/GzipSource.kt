@@ -19,6 +19,7 @@
 
 package kotlinxIoGzip
 
+import kotlin.jvm.JvmName
 import kotlinx.io.Buffer
 import kotlinx.io.EOFException
 import kotlinx.io.IOException
@@ -29,25 +30,6 @@ import kotlinx.io.indexOf
 import kotlinx.io.readIntLe
 import kotlinx.io.readShortLe
 import kotlinxIoGzip.internal.CRC32
-import kotlin.Byte
-import kotlin.Int
-import kotlin.Long
-import kotlin.String
-import kotlin.Suppress
-import kotlin.Throws
-import kotlin.Unit
-import kotlin.collections.indexOf
-import kotlin.collections.plus
-import kotlin.comparisons.minOf
-import kotlin.jvm.JvmName
-import kotlin.plus
-import kotlin.require
-import kotlin.sequences.indexOf
-import kotlin.sequences.plus
-import kotlin.text.indexOf
-import kotlin.text.padStart
-import kotlin.text.toHexString
-import kotlin.text.toInt
 
 /**
  * A source that uses [GZIP](https://www.ietf.org/rfc/rfc1952.txt) to
