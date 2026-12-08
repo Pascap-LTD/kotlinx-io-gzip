@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -12,6 +10,7 @@ version = System.getenv("RELEASE_VERSION") ?: "1.0.0"
 val appleTargets = listOf("iosArm64", "iosSimulatorArm64", "watchosArm64")
 
 kotlin {
+    jvmToolchain(17)
     jvm()
     android {
         namespace = "eu.pascap.kotlinxIoGzip"
@@ -22,10 +21,6 @@ kotlin {
         withHostTestBuilder {}.configure {}
         withDeviceTestBuilder {
             sourceSetTreeName = "test"
-        }
-
-        compilerOptions {
-            jvmTarget = JvmTarget.JVM_17
         }
     }
     iosArm64()
