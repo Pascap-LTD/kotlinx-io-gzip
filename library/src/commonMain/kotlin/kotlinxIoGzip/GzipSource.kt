@@ -173,7 +173,6 @@ class GzipSource(source: Source) : RawSource {
         checkEqual("ISIZE", source.readIntLe(), inflater.getBytesWritten().toInt())
     }
 
-    @Throws(IOException::class)
     override fun close(): Unit = inflaterSource.close()
 
     /** Updates the CRC with the given bytes.  */

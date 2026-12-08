@@ -75,7 +75,6 @@ class GzipSink(sink: Sink) : RawSink {
         }
     }
 
-    @Throws(IOException::class)
     override fun write(source: Buffer, byteCount: Long) {
         require(byteCount >= 0L) { "byteCount < 0: $byteCount" }
         if (byteCount == 0L) return
@@ -84,10 +83,8 @@ class GzipSink(sink: Sink) : RawSink {
         deflaterSink.write(source, byteCount)
     }
 
-    @Throws(IOException::class)
     override fun flush() = deflaterSink.flush()
 
-    @Throws(IOException::class)
     override fun close() {
         if (closed) return
 

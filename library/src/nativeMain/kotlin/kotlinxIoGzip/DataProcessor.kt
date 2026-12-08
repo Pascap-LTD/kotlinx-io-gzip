@@ -132,7 +132,7 @@ internal abstract class DataProcessor : AutoCloseable {
                 else -> false
             }
 
-            val sourceHead = prepareSource(source as Buffer?)
+            val sourceHead = prepareSource(source)
             prepareTarget(target, targetMaxByteCount - byteCount)
             try {
                 callProcess = !process()
@@ -158,7 +158,7 @@ internal abstract class DataProcessor : AutoCloseable {
 
     /** Tell the processor to read up to [maxByteCount] bytes from the source's first segment. */
     private fun prepareSource(
-        source: Buffer?,
+        source: Source?,
         maxByteCount: Long = Long.MAX_VALUE,
     ): Boolean {
         if (maxByteCount == 0L || source == null || source.exhausted()) {
