@@ -46,83 +46,83 @@ import platform.zlib.z_stream_s
  * See also, the [zlib manual](https://www.zlib.net/manual.html).
  */
 actual class Deflater actual constructor(
-  level: Int,
-  nowrap: Boolean,
+    level: Int,
+    nowrap: Boolean,
 ) {
-  private val zStream: z_stream_s = nativeHeap.alloc<z_stream_s> {
-    zalloc = null
-    zfree = null
-    opaque = null
-    check(
-      deflateInit2(
-        strm = ptr,
-        level = level,
-        method = Z_DEFLATED,
-        windowBits = if (nowrap) -15 else 15, // Negative for raw deflate.
-        memLevel = 8, // Default value.
-        strategy = Z_DEFAULT_STRATEGY,
-      ) == Z_OK,
-    )
-  }
+    private val zStream: z_stream_s = nativeHeap.alloc<z_stream_s> {
+        zalloc = null
+        zfree = null
+        opaque = null
+        check(
+            deflateInit2(
+                strm = ptr,
+                level = level,
+                method = Z_DEFLATED,
+                windowBits = if (nowrap) -15 else 15, // Negative for raw deflate.
+                memLevel = 8, // Default value.
+                strategy = Z_DEFAULT_STRATEGY,
+            ) == Z_OK,
+        )
+    }
 
-  /** Probably [Z_NO_FLUSH], [Z_FINISH], or [Z_SYNC_FLUSH]. */
-  var flush: Int = Z_NO_FLUSH
+    /** Probably [Z_NO_FLUSH], [Z_FINISH], or [Z_SYNC_FLUSH]. */
+    var flush: Int = Z_NO_FLUSH
 
-  actual constructor() : this(Z_DEFAULT_COMPRESSION, false)
+    actual constructor() : this(Z_DEFAULT_COMPRESSION, false)
 
-  internal val dataProcessor: DataProcessor = object : DataProcessor() {
-    override fun process(): Boolean {
-      check(!closed) { "closed" }
-      require(0 <= sourcePos && sourcePos <= sourceLimit && sourceLimit <= source.size)
-      require(0 <= targetPos && targetPos <= targetLimit && targetLimit <= target.size)
+    internal val dataProcessor: DataProcessor = object : DataProcessor() {
+        override fun process(): Boolean {
+            check(!closed) { "closed" }
+            require(0 <= sourcePos && sourcePos <= sourceLimit && sourceLimit <= source.size)
+            require(0 <= targetPos && targetPos <= targetLimit && targetLimit <= target.size)
 
-      source.asUByteArray().usePinned { pinnedSource ->
-        target.asUByteArray().usePinned { pinnedTarget ->
-          val sourceByteCount = sourceLimit - sourcePos
-          zStream.next_in = when {
-            sourceByteCount > 0 -> pinnedSource.addressOf(sourcePos)
-            else -> null
-          }
-          zStream.avail_in = sourceByteCount.toUInt()
+            source.asUByteArray().usePinned { pinnedSource ->
+                target.asUByteArray().usePinned { pinnedTarget ->
+                    val sourceByteCount = sourceLimit - sourcePos
+                    zStream.next_in = when {
+                        sourceByteCount > 0 -> pinnedSource.addressOf(sourcePos)
+                        else -> null
+                    }
+                    zStream.avail_in = sourceByteCount.toUInt()
 
-          val targetByteCount = targetLimit - targetPos
-          zStream.next_out = when {
-            targetByteCount > 0 -> pinnedTarget.addressOf(targetPos)
-            else -> null
-          }
-          zStream.avail_out = targetByteCount.toUInt()
+                    val targetByteCount = targetLimit - targetPos
+                    zStream.next_out = when {
+                        targetByteCount > 0 -> pinnedTarget.addressOf(targetPos)
+                        else -> null
+                    }
+                    zStream.avail_out = targetByteCount.toUInt()
 
-          // One of Z_OK, Z_STREAM_END, Z_STREAM_ERROR, or Z_BUF_ERROR.
-          val deflateResult = deflate(zStream.ptr, flush)
-          check(deflateResult != Z_STREAM_ERROR)
+                    // One of Z_OK, Z_STREAM_END, Z_STREAM_ERROR, or Z_BUF_ERROR.
+                    val deflateResult = deflate(zStream.ptr, flush)
+                    check(deflateResult != Z_STREAM_ERROR)
 
-          sourcePos += sourceByteCount - zStream.avail_in.toInt()
-          targetPos += targetByteCount - zStream.avail_out.toInt()
+                    sourcePos += sourceByteCount - zStream.avail_in.toInt()
+                    targetPos += targetByteCount - zStream.avail_out.toInt()
 
-          return when (deflateResult) {
-            Z_STREAM_END -> true
-            else -> targetPos < targetLimit
-          }
+                    return when (deflateResult) {
+                        Z_STREAM_END -> true
+                        else -> targetPos < targetLimit
+                    }
+                }
+            }
         }
-      }
+
+        override fun close() {
+            if (closed) return
+            closed = true
+
+            deflateEnd(zStream.ptr)
+            nativeHeap.free(zStream)
+        }
     }
 
-    override fun close() {
-      if (closed) return
-      closed = true
-
-      deflateEnd(zStream.ptr)
-      nativeHeap.free(zStream)
+    @OptIn(UnsafeNumber::class)
+    actual fun getBytesRead(): Long {
+        check(!dataProcessor.closed) { "closed" }
+        return zStream.total_in.toLong()
     }
-  }
 
-  @OptIn(UnsafeNumber::class)
-  actual fun getBytesRead(): Long {
-    check(!dataProcessor.closed) { "closed" }
-    return zStream.total_in.toLong()
-  }
-
-  actual fun end() {
-    dataProcessor.close()
-  }
+    actual fun end() {
+        dataProcessor.close()
+    }
 }

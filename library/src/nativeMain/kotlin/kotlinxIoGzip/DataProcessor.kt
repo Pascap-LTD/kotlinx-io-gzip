@@ -17,11 +17,8 @@ package kotlinxIoGzip
 
 import kotlinx.io.Buffer
 import kotlinx.io.IOException
-import kotlinx.io.Segment
 import kotlinx.io.Sink
 import kotlinx.io.Source
-
-private val emptyByteArray = byteArrayOf()
 
 /**
  * Transform a stream of source bytes into a stream of target bytes, one segment at a time. The
@@ -49,200 +46,207 @@ private val emptyByteArray = byteArrayOf()
  *
  * See also, the [zlib manual](https://www.zlib.net/manual.html).
  */
-internal abstract class DataProcessor : Closeable {
-  var source: ByteArray = emptyByteArray
-  var sourcePos: Int = 0
-  var sourceLimit: Int = 0
+internal abstract class DataProcessor : AutoCloseable {
+    var source: ByteArray = byteArrayOf()
+    var sourcePos: Int = 0
+    var sourceLimit: Int = 0
 
-  var target: ByteArray = emptyByteArray
-  var targetPos: Int = 0
-  var targetLimit: Int = 0
+    var target: ByteArray = byteArrayOf()
+    var targetPos: Int = 0
+    var targetLimit: Int = 0
 
-  var closed: Boolean = false
-    protected set
+    var closed: Boolean = false
+        protected set
 
-  /** True if the content is self-terminating and has reached the end of the stream. */
-  var finished: Boolean = false
-    internal set
+    /** True if the content is self-terminating and has reached the end of the stream. */
+    var finished: Boolean = false
+        internal set
 
-  /**
-   * Returns true if no further calls to [process] are required to complete the operation.
-   * Otherwise, make space available in [target] and call this again.
-   */
-  @Throws(IOException::class)
-  abstract fun process(): Boolean
+    private val inputScratch = ByteArray(8192)
+    private val outputScratch = ByteArray(8192)
+    private var preparedSourceBytes = 0
 
-  /** True if calling [process] may produce more output without more input. */
-  private var callProcess = false
+    /**
+     * Returns true if no further calls to [process] are required to complete the operation.
+     * Otherwise, make space available in [target] and call this again.
+     */
+    @Throws(IOException::class)
+    abstract fun process(): Boolean
 
-  /**
-   * Consume [sourceExactByteCount] bytes from [source], writing any amount of output to [target].
-   *
-   * Note that 0 is a valid number of bytes to process, and this will cause flush and finish blocks
-   * to be written. For such 0-byte writes [source] may be null.
-   */
-  @Throws(IOException::class)
-  fun writeBytesFromSource(
-    source: Buffer?,
-    sourceExactByteCount: Long,
-    target: Sink,
-  ) {
-    check(!closed) { "closed" }
+    /** True if calling [process] may produce more output without more input. */
+    private var callProcess = false
 
-    var byteCount = 0
-    while (true) {
-      val sourceHead = prepareSource(source, sourceExactByteCount - byteCount)
-      val targetTail = prepareTarget(target)
-      try {
-        callProcess = !process()
-      } finally {
-        byteCount += updateSource(source, sourceHead)
-        updateTarget(target, targetTail)
-      }
+    /**
+     * Consume [sourceExactByteCount] bytes from [source], writing any amount of output to [target].
+     *
+     * Note that 0 is a valid number of bytes to process, and this will cause flush and finish blocks
+     * to be written. For such 0-byte writes [source] may be null.
+     */
+    @Throws(IOException::class)
+    fun writeBytesFromSource(
+        source: Buffer?,
+        sourceExactByteCount: Long,
+        target: Sink,
+    ) {
+        check(!closed) { "closed" }
 
-      // If we've produced a full segment, emit it. This blocks writing to the target.
-      target.emitCompleteSegments()
+        var byteCount = 0
+        while (true) {
+            val sourceHead = prepareSource(source, sourceExactByteCount - byteCount)
+            prepareTarget(target)
+            try {
+                callProcess = !process()
+            } finally {
+                byteCount += updateSource(source, sourceHead)
+                updateTarget(target)
+            }
 
-      // Keep going until we've consumed the required byte count.
-      if (byteCount < sourceExactByteCount) continue
+            // Keep going until we've consumed the required byte count.
+            if (byteCount < sourceExactByteCount) continue
 
-      // More output is available without consuming more input. Produce it.
-      if (callProcess) continue
+            // More output is available without consuming more input. Produce it.
+            if (callProcess) continue
 
-      break
-    }
-  }
-
-  /**
-   * Produce up to [targetMaxByteCount] bytes to target, reading any number of bytes from [source].
-   *
-   * @return the total number of bytes produced to [target], or -1L if no bytes were produced.
-   */
-  @Throws(IOException::class)
-  fun readBytesToTarget(
-    source: Source,
-    targetMaxByteCount: Long,
-    target: Buffer,
-  ): Long {
-    check(!closed) { "closed" }
-
-    var byteCount = 0L
-    while (true) {
-      // Make sure we have input to process. This blocks reading the source.
-      val sourceExhausted = when {
-        !callProcess && byteCount == 0L -> finished || source.exhausted()
-        else -> false
-      }
-
-      val sourceHead = prepareSource(source.buffer)
-      val targetTail = prepareTarget(target, targetMaxByteCount - byteCount)
-      try {
-        callProcess = !process()
-      } finally {
-        updateSource(source.buffer, sourceHead)
-        byteCount += updateTarget(target, targetTail)
-      }
-
-      // Keep going until either we produce 1+ byte of output, or we exhaust the stream.
-      if (!sourceExhausted && byteCount == 0L) continue
-
-      // More output is available without consuming more input. Produce it.
-      if (callProcess && byteCount < targetMaxByteCount) continue
-
-      break
+            break
+        }
     }
 
-    return when {
-      byteCount > 0L -> byteCount
-      else -> -1L
-    }
-  }
+    /**
+     * Produce up to [targetMaxByteCount] bytes to target, reading any number of bytes from [source].
+     *
+     * @return the total number of bytes produced to [target], or -1L if no bytes were produced.
+     */
+    @Throws(IOException::class)
+    fun readBytesToTarget(
+        source: Source,
+        targetMaxByteCount: Long,
+        target: Buffer,
+    ): Long {
+        check(!closed) { "closed" }
 
-  /** Tell the processor to read up to [maxByteCount] bytes from the source's first segment. */
-  private fun prepareSource(
-    source: Buffer?,
-    maxByteCount: Long = Long.MAX_VALUE,
-  ): Segment? {
-    val head = source?.buffer?.head
-    if (maxByteCount == 0L || head == null) {
-      sourcePos = 0
-      sourceLimit = 0
-      return null
-    }
+        var byteCount = 0L
+        while (true) {
+            // Make sure we have input to process. This blocks reading the source.
+            val sourceExhausted = when {
+                !callProcess && byteCount == 0L -> finished || source.exhausted()
+                else -> false
+            }
 
-    val toProcess = minOf(maxByteCount, head.limit - head.pos).toInt()
-    this.source = head.data
-    this.sourcePos = head.pos
-    this.sourceLimit = head.pos + toProcess
-    return head
-  }
+            val sourceHead = prepareSource(source as Buffer?)
+            prepareTarget(target, targetMaxByteCount - byteCount)
+            try {
+                callProcess = !process()
+            } finally {
+                updateSource(source, sourceHead)
+                byteCount += updateTarget(target)
+            }
 
-  /**
-   * Track what was consumed from the source, if anything.
-   *
-   * Returns the number of consumed bytes.
-   */
-  private fun updateSource(
-    source: Buffer?,
-    sourceHead: Segment?,
-  ): Int {
-    if (sourceLimit == 0) return 0
+            // Keep going until either we produce 1+ byte of output, or we exhaust the stream.
+            if (!sourceExhausted && byteCount == 0L) continue
 
-    source!!
-    val consumedByteCount = sourcePos - sourceHead!!.pos
-    sourceHead.pos = sourcePos
-    source.size -= consumedByteCount
+            // More output is available without consuming more input. Produce it.
+            if (callProcess && byteCount < targetMaxByteCount) continue
 
-    // If we used up the head segment, recycle it.
-    if (sourceHead.pos == sourceHead.limit) {
-      source.head = sourceHead.pop()
-      SegmentPool.recycle(sourceHead)
+            break
+        }
+
+        return when {
+            byteCount > 0L -> byteCount
+            else -> -1L
+        }
     }
 
-    this.source = emptyByteArray
-    this.sourcePos = 0
-    this.sourceLimit = 0
+    /** Tell the processor to read up to [maxByteCount] bytes from the source's first segment. */
+    private fun prepareSource(
+        source: Buffer?,
+        maxByteCount: Long = Long.MAX_VALUE,
+    ): Boolean {
+        if (maxByteCount == 0L || source == null || source.exhausted()) {
+            sourcePos = 0
+            sourceLimit = 0
+            return false
+        }
 
-    return consumedByteCount
-  }
+        val toProcess = minOf(maxByteCount, inputScratch.size.toLong()).toInt()
+        val read = source.peek().readAtMostTo(inputScratch, startIndex = 0, endIndex = toProcess)
+        if (read <= 0) {
+            this.source = byteArrayOf()
+            sourcePos = 0
+            sourceLimit = 0
+            preparedSourceBytes = 0
+            return false
+        }
 
-  /** Tell the processor to write to the target's last segment. */
-  private fun prepareTarget(
-    target: Sink,
-    maxByteCount: Long = Long.MAX_VALUE,
-  ): Segment {
-    val tail = target.buffer.writableSegment(1)
-    val toProcess = minOf(maxByteCount, tail.data.size - tail.limit).toInt()
-    this.target = tail.data
-    this.targetPos = tail.limit
-    this.targetLimit = tail.limit + toProcess
-    return tail
-  }
-
-  /**
-   * Track what was produced on the target, if anything, and emit the bytes to the target stream.
-   *
-   * Returns the number of produced bytes.
-   */
-  private fun updateTarget(
-    target: Sink,
-    tail: Segment,
-  ): Int {
-    val producedByteCount = targetPos - tail.limit
-
-    if (producedByteCount == 0 && tail.pos == tail.limit) {
-      // We allocated a tail segment, but didn't end up needing it. Recycle!
-      target.buffer.head = tail.pop()
-      SegmentPool.recycle(tail)
-    } else {
-      tail.limit = targetPos
-      target.buffer.size += producedByteCount
+        this.source = inputScratch
+        sourcePos = 0
+        sourceLimit = read
+        preparedSourceBytes = read
+        return true
     }
 
-    this.target = emptyByteArray
-    this.targetPos = 0
-    this.targetLimit = 0
+    /**
+     * Track what was consumed from the source, if anything.
+     *
+     * Returns the number of consumed bytes.
+     */
+    private fun updateSource(
+        source: Source?,
+        sourcePrepared: Boolean,
+    ): Int {
+        if (!sourcePrepared) return 0
 
-    return producedByteCount
-  }
+        val consumedByteCount = sourcePos
+        if (consumedByteCount > 0 && source != null) {
+            source.skip(consumedByteCount.toLong())
+        }
+
+        this.source = byteArrayOf()
+        this.sourcePos = 0
+        this.sourceLimit = 0
+
+        return consumedByteCount
+    }
+
+    /** Tell the processor to write to the target's last segment. */
+    private fun prepareTarget(
+        target: Sink,
+        maxByteCount: Long = Long.MAX_VALUE,
+    ) {
+        if (maxByteCount == 0L) {
+            this.target = byteArrayOf()
+            targetPos = 0
+            targetLimit = 0
+            return
+        }
+
+        val toWrite = minOf(maxByteCount, outputScratch.size.toLong()).toInt()
+        this.target = outputScratch
+        targetPos = 0
+        targetLimit = toWrite
+    }
+
+    /**
+     * Track what was produced on the target, if anything, and emit the bytes to the target stream.
+     *
+     * Returns the number of produced bytes.
+     */
+    private fun updateTarget(
+        target: Sink
+    ): Int {
+        val producedByteCount = targetPos
+        check(producedByteCount in 0..targetLimit) {
+            "targetPos ($targetPos) out of bounds [0, $targetLimit]"
+        }
+
+        if (producedByteCount > 0) {
+            target.write(outputScratch, startIndex = 0, endIndex = producedByteCount)
+            target.flush()
+        }
+
+        this.target = byteArrayOf()
+        this.targetPos = 0
+        this.targetLimit = 0
+
+        return producedByteCount
+    }
 }

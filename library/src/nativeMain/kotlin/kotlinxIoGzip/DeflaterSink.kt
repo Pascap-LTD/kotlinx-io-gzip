@@ -25,67 +25,67 @@ import platform.zlib.Z_NO_FLUSH
 import platform.zlib.Z_SYNC_FLUSH
 
 actual class DeflaterSink internal actual constructor(
-  private val sink: Sink,
-  internal val deflater: Deflater,
+    private val sink: Sink,
+    internal val deflater: Deflater,
 ) : RawSink {
-  actual constructor(
-    sink: RawSink,
-    deflater: Deflater,
-  ) : this(sink.buffered(), deflater)
+    actual constructor(
+        sink: RawSink,
+        deflater: Deflater,
+    ) : this(sink.buffered(), deflater)
 
-  actual override fun write(source: Buffer, byteCount: Long) {
-    checkOffsetAndCount(source.size, 0, byteCount)
+    actual override fun write(source: Buffer, byteCount: Long) {
+        checkOffsetAndCount(source.size, 0, byteCount)
 
-    deflater.flush = Z_NO_FLUSH
-    deflater.dataProcessor.writeBytesFromSource(
-      source = source,
-      sourceExactByteCount = byteCount,
-      target = sink,
-    )
-  }
-
-  actual override fun flush() {
-    deflater.flush = Z_SYNC_FLUSH
-    deflater.dataProcessor.writeBytesFromSource(
-      source = null,
-      sourceExactByteCount = 0L,
-      target = sink,
-    )
-
-    sink.flush()
-  }
-
-  @Throws(IOException::class)
-  internal actual fun finishDeflate() {
-    deflater.flush = Z_FINISH
-    deflater.dataProcessor.writeBytesFromSource(
-      source = null,
-      sourceExactByteCount = 0L,
-      target = sink,
-    )
-  }
-
-  actual override fun close() {
-    if (deflater.dataProcessor.closed) return
-
-    // We must close the deflater and the target, even if flushing fails. Otherwise, we'll leak
-    // resources! (And we re-throw whichever exception we catch first.)
-    var thrown: Throwable? = null
-
-    try {
-      finishDeflate()
-    } catch (e: Throwable) {
-      thrown = e
+        deflater.flush = Z_NO_FLUSH
+        deflater.dataProcessor.writeBytesFromSource(
+            source = source,
+            sourceExactByteCount = byteCount,
+            target = sink,
+        )
     }
 
-    deflater.dataProcessor.close()
+    actual override fun flush() {
+        deflater.flush = Z_SYNC_FLUSH
+        deflater.dataProcessor.writeBytesFromSource(
+            source = null,
+            sourceExactByteCount = 0L,
+            target = sink,
+        )
 
-    try {
-      sink.close()
-    } catch (e: Throwable) {
-      if (thrown == null) thrown = e
+        sink.flush()
     }
 
-    if (thrown != null) throw thrown
-  }
+    @Throws(IOException::class)
+    internal actual fun finishDeflate() {
+        deflater.flush = Z_FINISH
+        deflater.dataProcessor.writeBytesFromSource(
+            source = null,
+            sourceExactByteCount = 0L,
+            target = sink,
+        )
+    }
+
+    actual override fun close() {
+        if (deflater.dataProcessor.closed) return
+
+        // We must close the deflater and the target, even if flushing fails. Otherwise, we'll leak
+        // resources! (And we re-throw whichever exception we catch first.)
+        var thrown: Throwable? = null
+
+        try {
+            finishDeflate()
+        } catch (e: Throwable) {
+            thrown = e
+        }
+
+        deflater.dataProcessor.close()
+
+        try {
+            sink.close()
+        } catch (e: Throwable) {
+            if (thrown == null) thrown = e
+        }
+
+        if (thrown != null) throw thrown
+    }
 }
