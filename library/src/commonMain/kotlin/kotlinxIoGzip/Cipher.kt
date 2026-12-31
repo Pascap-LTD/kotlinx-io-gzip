@@ -1,11 +1,13 @@
 package kotlinxIoGzip
 
 interface Cipher {
-    fun blockSize(): Int
+    fun getBlockSize(): Int
 
     fun getOutputSize(inputLen: Int): Int
 
     fun update(content: ByteArray): ByteArray
+
+    fun update(content: ByteArray, start: Int, end: Int): ByteArray
 
     fun doFinal(): ByteArray
 

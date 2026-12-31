@@ -11,7 +11,7 @@ class CipherSink(
     private val sink: Sink,
     val cipher: Cipher
 ) : RawSink {
-    private val blockSize = cipher.blockSize()
+    private val blockSize = cipher.getBlockSize()
     private var closed = false
 
     companion object {
@@ -82,3 +82,11 @@ class CipherSink(
 
 inline fun RawSink.cipher(cipher: Cipher) = CipherSink(this.buffered(), cipher)
 inline fun Sink.cipher(cipher: Cipher) = CipherSink(this, cipher)
+
+inline fun RawSink.chacha20Encryt(key: ByteArray): CipherSink {
+    val cipher = Chacha20Cipher()
+    val [chachaCipher, Iv] = cipher.encrypt(key)
+    val buff = this.buffered()
+    buff.write(Iv)
+    return CipherSink(buff, chachaCipher)
+}

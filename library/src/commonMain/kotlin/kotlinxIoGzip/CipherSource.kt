@@ -11,10 +11,12 @@ class CipherSource(
     val cipher: Cipher
 ) : RawSource {
 
-    private val blockSize = cipher.blockSize()
+    private val blockSize = cipher.getBlockSize()
     private val buffer = Buffer()
     private var final = false
     private var closed = false
+    private val buf = ByteArray(MAX_SEGMENT_SIZE)
+
     companion object {
         private const val MAX_SEGMENT_SIZE = 8192
     }
@@ -57,7 +59,8 @@ class CipherSource(
             outputSize = cipher.getOutputSize(size)
         }
 
-        buffer.write(cipher.update(source.readByteArray(size)))
+        val read = source.readAtMostTo(buf, 0, size)
+        buffer.write(cipher.update(buf, 0, read))
     }
 
     private fun doFinal() {
@@ -76,3 +79,12 @@ class CipherSource(
 
 inline fun RawSource.cipher(cipher: Cipher) = CipherSource(this.buffered(), cipher)
 inline fun Source.cipher(cipher: Cipher) = CipherSource(this, cipher)
+
+inline fun RawSource.chacha20Decrypt(key: ByteArray): CipherSource {
+    val chacha20Cipher = Chacha20Cipher()
+    val buf = this.buffered()
+    val iv = buf.readByteArray(12)
+    println("coucou read ${iv.size}")
+    val cipher = chacha20Cipher.decrypt(key, iv)
+    return CipherSource(buf, cipher)
+}
