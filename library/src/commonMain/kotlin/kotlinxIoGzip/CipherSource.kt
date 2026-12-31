@@ -84,7 +84,6 @@ inline fun RawSource.chacha20Decrypt(key: ByteArray): CipherSource {
     val chacha20Cipher = Chacha20Cipher()
     val buf = this.buffered()
     val iv = buf.readByteArray(12)
-    println("coucou read ${iv.size}")
     val cipher = chacha20Cipher.decrypt(key, iv)
     return CipherSource(buf, cipher)
 }
